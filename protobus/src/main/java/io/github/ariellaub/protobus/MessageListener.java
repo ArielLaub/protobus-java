@@ -22,9 +22,20 @@ public class MessageListener extends BaseListener {
 
     public MessageListener(Connection connection, boolean lateAck, Integer maxConcurrent, RetryOptions retry,
                            Long processingTimeoutMs, Integer maxPriority) {
+        this(connection, lateAck, maxConcurrent, retry, processingTimeoutMs, maxPriority, null);
+    }
+
+    /**
+     * As above, declaring the request queue and its retry ladder with
+     * {@code x-queue-type} = {@code queueType}; null sends none.
+     */
+    public MessageListener(Connection connection, boolean lateAck, Integer maxConcurrent, RetryOptions retry,
+                           Long processingTimeoutMs, Integer maxPriority, QueueType queueType) {
         super(connection);
         // Validated here, so a bad value fails before any broker I/O.
         this.maxPriority = Priority.validateMaxPriority(maxPriority);
+        this.queueType = queueType;
+        QueueType.assertAllowsMaxPriority(this.queueType, this.maxPriority);
         // Priority can only reorder messages still in the queue, and an early-ack
         // consumer has no prefetch: the broker hands it the whole backlog. Refused,
         // because the failure would otherwise be invisible.
@@ -48,19 +59,19 @@ public class MessageListener extends BaseListener {
         AmqpChannel ch = channel();
         String service = configuredQueueName();
         String dlq = service + ".DLQ";
-        connection.declareQueue(ch, dlq, true, false, false, Map.of());
+        connection.declareQueue(ch, dlq, true, false, false, withQueueType(Map.of()));
         String retryQueue = service + ".Retry";
         Map<String, Object> args = new LinkedHashMap<>();
         args.put("x-message-ttl", retryConfig.retryDelayMs());
         // No x-dead-letter-routing-key: the message's own routing key is kept.
         args.put("x-dead-letter-exchange", exchangeName);
         try {
-            connection.declareQueue(ch, retryQueue, true, false, false, args);
+            connection.declareQueue(ch, retryQueue, true, false, false, withQueueType(args));
         } catch (AmqpException e) {
             if (e.preconditionFailed()) {
                 throw new RetryQueueMismatchError("retry queue '" + retryQueue + "' already exists with different "
-                        + "arguments (most likely a different retryDelayMs, now " + retryConfig.retryDelayMs()
-                        + "ms). RabbitMQ cannot change a queue's x-message-ttl in place: drain and delete the queue, "
+                        + "arguments (most likely a different retryDelayMs or queueType, now "
+                        + retryConfig.retryDelayMs() + "ms). RabbitMQ cannot change a queue's x-message-ttl in place: drain and delete the queue, "
                         + "or keep the original retryDelayMs. Original error: " + e.getMessage());
             }
             throw e;

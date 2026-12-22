@@ -24,6 +24,8 @@ public abstract class BaseListener {
     protected Integer maxConcurrent;
     protected Long messageTtlMs;
     protected Integer maxPriority;
+    /** {@code x-queue-type} for this listener's durable named queues; null sends none. */
+    protected QueueType queueType;
     protected Long processingTimeoutMs;
     /** Handle deliveries in order on the transport's thread; see {@link Connection.ConsumeOptions#ordered}. */
     protected boolean orderedDelivery;
@@ -452,7 +454,23 @@ public abstract class BaseListener {
         Map<String, Object> args = new LinkedHashMap<>();
         if (messageTtlMs != null) args.put("x-message-ttl", messageTtlMs);
         if (maxPriority != null) args.put("x-max-priority", maxPriority);
-        return args;
+        // Never on an anonymous queue: it is exclusive, which a quorum queue cannot be.
+        return isAnonymous() ? args : withQueueType(args);
+    }
+
+    /**
+     * {@code args} plus {@code x-queue-type} when a queue type is configured.
+     *
+     * Every durable named queue of a service goes through here: the main queue
+     * above, and the {@code .Retry} / {@code .DLQ} of the request and event retry
+     * ladders. A service whose main queue is quorum but whose retry queue is
+     * declared without a type restarts into the same 406 the option prevents.
+     */
+    protected Map<String, Object> withQueueType(Map<String, Object> args) {
+        if (queueType == null) return args;
+        Map<String, Object> out = new LinkedHashMap<>(args);
+        out.put("x-queue-type", queueType.value());
+        return out;
     }
 
     /**

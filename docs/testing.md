@@ -38,6 +38,8 @@ class InMemory {
 
 It implements what protobus relies on: direct, topic and fanout exchanges and
 the default exchange; durable, exclusive, auto-delete and server-named queues;
+classic and quorum queue types, a declare without `x-queue-type` taking the
+broker's default (`setDefaultQueueType`), and what a quorum queue refuses;
 per-queue TTL with dead-lettering; priority queues; per-consumer prefetch with
 acknowledgement, rejection and redelivery; publisher confirms with mandatory
 returns; and the channel errors RabbitMQ raises for a missing exchange or queue

@@ -79,11 +79,16 @@ public abstract class MessageService {
     protected MessageService(Context context, MessageServiceOptions options) {
         this.context = context;
         this.options = options == null ? MessageServiceOptions.DEFAULT : options;
+        // Resolved once, so the request and event listeners can never disagree. The
+        // environment default is read here, at construction: a bad value fails the
+        // service before any broker I/O.
+        QueueType queueType = this.options.queueType() != null ? this.options.queueType() : Config.queueType();
         this.listener = new MessageListener(context.connection(), this.options.lateAck(),
                 this.options.maxConcurrent(), this.options.retry(), this.options.processingTimeoutMs(),
-                this.options.maxPriority());
+                this.options.maxPriority(), queueType);
         this.listener.buildErrorReply = this::buildTimeoutReply;
-        this.eventListener = new EventListener(context.connection(), context.factory(), this.options.eventRetry());
+        this.eventListener = new EventListener(context.connection(), context.factory(), this.options.eventRetry(),
+                queueType);
         this.cancelListener = new CancelListener(context.connection());
     }
 

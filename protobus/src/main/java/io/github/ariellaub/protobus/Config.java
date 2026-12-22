@@ -113,6 +113,17 @@ public final class Config {
     }
 
     /** RPC requests (topic). {@code BUS_EXCHANGE_NAME}, default {@code proto.bus}. */
+    /**
+     * The process-wide default for {@link MessageServiceOptions#withQueueType}, from
+     * {@code PROTOBUS_QUEUE_TYPE}: {@code quorum}, {@code classic} (any case), or
+     * unset / empty / {@code off} for no {@code x-queue-type} argument (the
+     * pre-2.1.0 declaration). Any other value throws {@link InvalidQueueTypeError}
+     * when a service is constructed. A service's own option takes precedence.
+     */
+    public static QueueType queueType() {
+        return QueueType.fromEnv(raw("PROTOBUS_QUEUE_TYPE"));
+    }
+
     public static String busExchangeName() {
         return envString("BUS_EXCHANGE_NAME", "proto.bus");
     }
