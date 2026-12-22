@@ -63,6 +63,8 @@ class Options {
             .withMaxPriority(Config.RECOMMENDED_MAX_PRIORITY)
             // Retry for this service's event subscriptions (default: off).
             .withEventRetry(EventRetryOptions.of(3));
+            // .withQueueType(QueueType.QUORUM) declares every durable queue quorum
+            // (default: none, the vhost's type); not with withMaxPriority. See queue-type.md.
 }
 ```
 
@@ -74,7 +76,8 @@ only for genuine at-most-once work. `withMaxPriority` together with
 RabbitMQ fixes a queue's arguments when it is first declared. Changing
 `retryDelayMs` for a service that has run fails `init()` with
 `RetryQueueMismatchError`; changing `maxPriority` or `messageTtlMs` fails with
-the broker's 406. Drain and delete the queue to change them.
+the broker's 406. Drain and delete the queue to change them. A queue's type is
+fixed the same way: see [Queue Type](queue-type.md).
 
 ## Concurrency
 

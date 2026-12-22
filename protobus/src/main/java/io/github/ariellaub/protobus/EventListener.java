@@ -63,7 +63,13 @@ public class EventListener extends BaseListener {
     }
 
     public EventListener(Connection connection, MessageFactory factory, EventRetryOptions retry) {
+        this(connection, factory, retry, null);
+    }
+
+    public EventListener(Connection connection, MessageFactory factory, EventRetryOptions retry,
+                         QueueType queueType) {
         super(connection);
+        this.queueType = queueType;
         this.factory = factory;
         this.retryConfig = retry == null ? EventRetryOptions.none() : retry;
         exchangeName = Config.eventsExchangeName();
@@ -121,18 +127,18 @@ public class EventListener extends BaseListener {
         String retryQueue = base + ".Retry";
         String retryExchange = base + ".Retry.Exchange";
         String redelivery = base + ".Redelivery";
-        connection.declareQueue(ch, dlq, true, false, false, Map.of());
+        connection.declareQueue(ch, dlq, true, false, false, withQueueType(Map.of()));
         connection.declareExchange(ch, redelivery, "topic");
         connection.bindQueue(ch, queueName(), redelivery, "#");
         Map<String, Object> args = new LinkedHashMap<>();
         args.put("x-message-ttl", retryConfig.retryDelayMs());
         args.put("x-dead-letter-exchange", redelivery);
         try {
-            connection.declareQueue(ch, retryQueue, true, false, false, args);
+            connection.declareQueue(ch, retryQueue, true, false, false, withQueueType(args));
         } catch (AmqpException e) {
             if (e.preconditionFailed()) {
                 throw new RetryQueueMismatchError("event retry queue '" + retryQueue + "' already exists with "
-                        + "different arguments (most likely a different retryDelayMs, now "
+                        + "different arguments (most likely a different retryDelayMs or queueType, now "
                         + retryConfig.retryDelayMs() + "ms). RabbitMQ cannot change a queue's x-message-ttl in place: "
                         + "drain and delete the queue, or keep the original retryDelayMs. Original error: "
                         + e.getMessage());

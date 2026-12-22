@@ -38,7 +38,9 @@ import java.util.function.Consumer;
  *
  * It implements the RabbitMQ behaviour protobus depends on: direct, topic and
  * fanout exchanges and the default exchange; durable, exclusive, auto-delete and
- * server-named queues; per-queue message TTL with dead-lettering; priority queues;
+ * server-named queues; classic and quorum queue types, a declare without
+ * {@code x-queue-type} taking the vhost default ({@link #setDefaultQueueType}), and
+ * what a quorum queue refuses; per-queue message TTL with dead-lettering; priority queues;
  * per-consumer prefetch with acknowledgement, rejection and redelivery; publisher
  * confirms with mandatory returns; and channel-closing errors for a missing
  * exchange or queue (404), a redeclaration with different arguments (406), and an
@@ -72,6 +74,7 @@ public final class MemoryBroker implements Transport, AutoCloseable {
     private final Map<String, Queue> queues = new LinkedHashMap<>();
     private final List<Conn> connections = new ArrayList<>();
     private boolean refuse;
+    private String defaultQueueType = "classic";
     private ConfirmMode confirmMode = ConfirmMode.ACK;
     private int connectAttempts;
     private long nextId;
@@ -135,6 +138,10 @@ public final class MemoryBroker implements Transport, AutoCloseable {
         final Conn owner;
         final List<Message> messages = new ArrayList<>();
         final List<ConsumerEntry> consumers = new ArrayList<>();
+        /** {@code classic} or {@code quorum}: fixed at creation, as RabbitMQ fixes it. */
+        String type = "classic";
+        /** The arguments of every declare of this queue, in order, as the client sent them. */
+        final List<Map<String, Object>> declarations = new ArrayList<>();
         int roundRobin;
         boolean hadConsumer;
         int unacked;
@@ -341,14 +348,44 @@ public final class MemoryBroker implements Transport, AutoCloseable {
                         throw fail(405, "RESOURCE_LOCKED - cannot obtain exclusive access to locked queue '"
                                 + actual + "'", cb);
                     }
+                    // A declare without x-queue-type is compared with the vhost's
+                    // default type, not with "whatever the queue is".
+                    String received = queueTypeOf(arguments, durable, exclusive, autoDelete);
+                    if (!existing.type.equals(received)) {
+                        throw fail(406, "PRECONDITION_FAILED - inequivalent arg 'x-queue-type' for queue '" + actual
+                                + "' in vhost '/': received '" + received + "' but current is '" + existing.type
+                                + "'", cb);
+                    }
                     if (existing.durable != durable || existing.exclusive != exclusive
-                            || existing.autoDelete != autoDelete || !sameArguments(existing.arguments, arguments)) {
+                            || existing.autoDelete != autoDelete
+                            || !sameArguments(withoutType(existing.arguments), withoutType(arguments))) {
                         throw fail(406, "PRECONDITION_FAILED - inequivalent arg for queue '" + actual + "'", cb);
                     }
+                    existing.declarations.add(copy(arguments));
                     return actual;
                 }
-                queues.put(actual, new Queue(actual, durable, exclusive, autoDelete, copy(arguments),
-                        exclusive ? conn : null));
+                String type = queueTypeOf(arguments, durable, exclusive, autoDelete);
+                if (!type.equals("classic") && !type.equals("quorum")) {
+                    throw fail(406, "PRECONDITION_FAILED - invalid arg 'x-queue-type' for queue '" + actual
+                            + "' in vhost '/': unsupported queue type '" + type + "'", cb);
+                }
+                if (type.equals("quorum")) {
+                    String property = exclusive ? "exclusive" : !durable ? "non-durable" : autoDelete ? "auto-delete"
+                            : null;
+                    if (property != null) {
+                        throw fail(406, "PRECONDITION_FAILED - invalid property '" + property + "' for queue '"
+                                + actual + "' in vhost '/'", cb);
+                    }
+                    if (arguments != null && arguments.containsKey("x-max-priority")) {
+                        throw fail(406, "PRECONDITION_FAILED - invalid arg 'x-max-priority' for queue '" + actual
+                                + "' in vhost '/' of queue type rabbit_quorum_queue", cb);
+                    }
+                }
+                Queue created = new Queue(actual, durable, exclusive, autoDelete, copy(arguments),
+                        exclusive ? conn : null);
+                created.type = type;
+                created.declarations.add(copy(arguments));
+                queues.put(actual, created);
                 // Every queue is bound to the default exchange under its name.
                 return actual;
             });
@@ -544,6 +581,26 @@ public final class MemoryBroker implements Transport, AutoCloseable {
 
     private static Map<String, Object> copy(Map<String, Object> m) {
         return m == null ? Map.of() : new LinkedHashMap<>(m);
+    }
+
+    /**
+     * The type a declare asks for: its {@code x-queue-type}, or the vhost default.
+     * As in RabbitMQ 4, the default never makes an exclusive, transient or
+     * auto-delete queue quorum: those stay classic.
+     */
+    private String queueTypeOf(Map<String, Object> arguments, boolean durable, boolean exclusive,
+                               boolean autoDelete) {
+        Object v = arguments == null ? null : arguments.get("x-queue-type");
+        if (v != null) return String.valueOf(v);
+        synchronized (lock) {
+            return exclusive || !durable || autoDelete ? "classic" : defaultQueueType;
+        }
+    }
+
+    private static Map<String, Object> withoutType(Map<String, Object> m) {
+        Map<String, Object> out = m == null ? new LinkedHashMap<>() : new LinkedHashMap<>(m);
+        out.remove("x-queue-type");
+        return out;
     }
 
     /** RabbitMQ compares integer arguments by value, whatever their width. */
@@ -894,6 +951,35 @@ public final class MemoryBroker implements Transport, AutoCloseable {
         synchronized (lock) {
             Queue q = queues.get(name);
             return q == null ? null : new HashMap<>(q.arguments);
+        }
+    }
+
+    /** The arguments of every declare of a queue, in order, as sent; empty for an unknown queue. */
+    public List<Map<String, Object>> queueDeclarations(String name) {
+        synchronized (lock) {
+            Queue q = queues.get(name);
+            List<Map<String, Object>> out = new ArrayList<>();
+            if (q != null) for (Map<String, Object> d : q.declarations) out.add(new HashMap<>(d));
+            return out;
+        }
+    }
+
+    /** A queue's type, {@code classic} or {@code quorum}; null for an unknown queue. */
+    public String queueType(String name) {
+        synchronized (lock) {
+            Queue q = queues.get(name);
+            return q == null ? null : q.type;
+        }
+    }
+
+    /**
+     * The vhost's default queue type ({@code classic} unless set): what a declare
+     * without {@code x-queue-type} creates, and is compared with when the queue
+     * exists.
+     */
+    public void setDefaultQueueType(String type) {
+        synchronized (lock) {
+            defaultQueueType = type == null || type.isEmpty() ? "classic" : type;
         }
     }
 

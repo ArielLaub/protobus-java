@@ -51,6 +51,31 @@ final class Broker {
         }
     }
 
+    /** A management API call with an optional JSON body; the status and body come back. */
+    static HttpResponse<String> request(String method, String path, String json) {
+        URI uri = mgmt(path);
+        URI bare = URI.create(uri.getScheme() + "://" + uri.getHost() + ":" + uri.getPort() + uri.getRawPath()
+                + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery()));
+        try {
+            HttpRequest.Builder r = HttpRequest.newBuilder(bare).header("Authorization", auth(uri));
+            if (json == null) r.method(method, HttpRequest.BodyPublishers.noBody());
+            else r.header("Content-Type", "application/json").method(method, HttpRequest.BodyPublishers.ofString(json));
+            return http.send(r.build(), HttpResponse.BodyHandlers.ofString());
+        } catch (Exception e) {
+            throw new IllegalStateException("management API: " + e, e);
+        }
+    }
+
+    /** A path segment for the management API: a vhost or a queue name. */
+    static String segment(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    /** {@link #amqpUrl()} on another vhost. */
+    static String amqpUrl(String vhost) {
+        return amqpUrl().replaceAll("/+$", "") + "/" + segment(vhost);
+    }
+
     static void deleteQueue(String name) {
         send("DELETE", "/api/queues/%2f/" + URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20"));
     }

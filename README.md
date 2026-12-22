@@ -270,6 +270,10 @@ annotation processing and no runtime bytecode generation.
   `NAME:WIRE`. See [Code generation](docs/codegen.md).
 - **Priority.** `withMaxPriority` makes a service queue a priority queue, and
   `CallOptions.withPriority` lets a control message overtake a bulk backlog.
+- **Queue type.** `withQueueType(QueueType.QUORUM)` (or `PROTOBUS_QUEUE_TYPE`)
+  declares every durable service queue with that `x-queue-type`, so a service
+  restarts cleanly against quorum queues on a classic-default vhost. See
+  [Queue Type](docs/queue-type.md).
 - **Instance-named services.** Many instances can serve one contract under
   their own names (`Combat.Player.player6`), each addressed by its own proxy.
 - **Processing timeout.** `withProcessingTimeoutMs` caps one attempt at a
